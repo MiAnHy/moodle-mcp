@@ -17,7 +17,7 @@
     "LICENSE"
   ],
   "bin": {
-    "moodle-mcp": "./dist/cli/index.js"
+    "moodle-mcp": "dist/cli/index.js"
   },
   "scripts": {
     "build": "tsc && node -e \"const fs=require('fs');fs.mkdirSync('dist/data',{recursive:true});fs.copyFileSync('src/data/moodle-catalog.json','dist/data/moodle-catalog.json');fs.cpSync('.moodle/skills','dist/skills',{recursive:true});\"",
