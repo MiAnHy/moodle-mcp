@@ -1,6 +1,6 @@
 {
   "name": "@moodleai/mcp",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Open-source Model Context Protocol (MCP) server for Moodle 4.1 LTS-5.2+ via native REST web services.",
   "license": "MIT",
   "publishConfig": {
