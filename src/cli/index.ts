@@ -119,7 +119,7 @@ function printHelp(): void {
 Universal Moodle MCP Server (moodle-mcp)
 
 Usage:
-  npx moodle-mcp [command] [options]
+  npx @moodleai/mcp [command] [options]
 
 Commands:
   login                        Interactive login to exchange Moodle credentials for a secure token
