@@ -1,0 +1,12 @@
+---
+description: Rules for working with the @moodleai/mcp Moodle REST MCP Server
+globs: ["**/*"]
+alwaysApply: true
+---
+
+# Moodle AI MCP Server Rules
+
+- Communicate strictly over Moodle's native REST web services (`core_*`, `mod_*`). Never require custom Moodle PHP plugins.
+- Keep read-only inspection separate from write actions; require explicit human approval for writes.
+- Never expose, print, or commit `MOODLE_TOKEN` credentials.
+- Reference official docs at https://moodleai.cv/docs/ and setup generator at https://moodleai.cv/setup/.

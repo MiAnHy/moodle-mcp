@@ -1,0 +1,34 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "cv.moodleai/moodle-mcp",
+  "description": "Open-source MCP server for Moodle 4.1 LTS-5.2+ via native REST web services (25 workflows, 687 capabilities, zero plugins).",
+  "repository": {
+    "url": "https://github.com/MiAnHy/moodle-mcp",
+    "source": "github"
+  },
+  "version": "1.0.1",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@moodleai/mcp",
+      "version": "1.0.1",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "MOODLE_URL",
+          "description": "Base HTTPS URL of your Moodle site (e.g. https://lms.example.edu)",
+          "isRequired": true,
+          "isSecret": false
+        },
+        {
+          "name": "MOODLE_TOKEN",
+          "description": "Scoped Moodle REST web service token for the authenticated user",
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

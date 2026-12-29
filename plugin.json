@@ -1,0 +1,21 @@
+{
+  "name": "moodle-mcp",
+  "displayName": "Moodle AI MCP Server",
+  "version": "1.0.1",
+  "description": "Open-source Model Context Protocol (MCP) server for Moodle 4.1 LTS-5.2+ via native REST web services. 25 workflows, 687 Moodle API capabilities, zero custom plugins required.",
+  "author": {
+    "name": "Moodle AI",
+    "email": "hello@moodleai.cv",
+    "url": "https://moodleai.cv/"
+  },
+  "license": "MIT",
+  "homepage": "https://moodleai.cv/",
+  "repository": "https://github.com/MiAnHy/moodle-mcp",
+  "keywords": ["moodle", "lms", "mcp", "education", "ai-agent"],
+  "skills": [
+    "./.moodle/skills/moodle-student-tutor",
+    "./.moodle/skills/moodle-grading-assistant",
+    "./.moodle/skills/moodle-course-designer",
+    "./.moodle/skills/moodle-admin-ops"
+  ]
+}
