@@ -363,7 +363,51 @@ export async function executeMutatingTool<T>(
     };
   }
 
+  if (process.env.MOODLE_READ_ONLY === 'true') {
+    await auditLogger.log({
+      tool: effectiveToolName,
+      function: action,
+      riskTier: options?.riskTier || 'Tier 2 (Academic Mutation)',
+      user: options?.context?.userId ? { id: options.context.userId } : undefined,
+      phase: 'WRITE_COMMIT',
+      status: 'ERROR',
+      durationMs: Date.now() - startTime,
+      sanitizedParams: rest,
+      error: 'READ_ONLY_MODE: Write blocked because MOODLE_READ_ONLY=true.',
+    });
+
+    return {
+      content: [
+        {
+          type: 'text',
+          text: JSON.stringify(
+            {
+              error: 'Write operations are disabled because MOODLE_READ_ONLY=true.',
+              code: 'READ_ONLY_MODE',
+              status: 'BLOCKED',
+              action,
+            },
+            null,
+            2
+          ),
+        },
+      ],
+      isError: true,
+    };
+  }
+
   try {
+    await auditLogger.log({
+      tool: effectiveToolName,
+      function: action,
+      riskTier: options?.riskTier || 'Tier 2 (Academic Mutation)',
+      user: options?.context?.userId ? { id: options.context.userId } : undefined,
+      phase: 'WRITE_INTENT',
+      status: 'PENDING_HUMAN_CONFIRMATION',
+      durationMs: Date.now() - startTime,
+      sanitizedParams: rest,
+    });
+
     const result = await executeWrite();
 
     await auditLogger.log({

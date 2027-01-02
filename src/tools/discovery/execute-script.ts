@@ -163,7 +163,7 @@ export const executeScriptTool: McpToolDefinition = {
   name: 'moodle_execute_script',
   description:
     'Execute a sandboxed JavaScript script in an isolated WebAssembly QuickJS runtime. Provides programmatic tool orchestration (Code Mode) with zero network/disk access and frozen Staged Transaction Journaling for safe mutations.',
-  profiles: ['all', 'admin', 'teacher'],
+  profiles: ['all', 'admin'],
   annotations: {
     readOnlyHint: false,
     destructiveHint: true,
@@ -176,7 +176,7 @@ export const executeScriptTool: McpToolDefinition = {
       .string()
       .optional()
       .describe(
-        'JavaScript source code to execute (required on dry_run: true). Can call moodle.call(functionName, params) and console.log().'
+        'JavaScript source code to execute (required on dry_run: true). Call moodle.call(functionName, params) synchronously (do NOT use async/await) and console.log().'
       ),
     dry_run: z
       .boolean()
@@ -268,6 +268,13 @@ export const executeScriptTool: McpToolDefinition = {
           result: any;
         }> = [];
 
+        if (process.env.MOODLE_READ_ONLY === 'true') {
+          throw new MoodleAuthError(
+            'Write operations are disabled because MOODLE_READ_ONLY=true.',
+            'read_only_mode'
+          );
+        }
+
         for (const mutation of storedPlan.stagedMutations) {
           if (!catalog.isAllowed(mutation.function_name)) {
             throw new MoodleAuthError(
@@ -275,6 +282,18 @@ export const executeScriptTool: McpToolDefinition = {
               'policy_forbidden'
             );
           }
+
+          await auditLogger.log({
+            tool: 'moodle_execute_script',
+            function: mutation.function_name,
+            riskTier: mutation.risk_tier,
+            user: context.userId ? { id: context.userId } : undefined,
+            phase: 'WRITE_INTENT',
+            status: 'PENDING_HUMAN_CONFIRMATION',
+            durationMs: Date.now() - startTime,
+            sanitizedParams: mutation.parameters,
+            details: { plan_id: storedPlan.planId },
+          });
 
           try {
             const rawRes = await context.client.callFunction(
@@ -380,6 +399,22 @@ export const executeScriptTool: McpToolDefinition = {
       };
     }
 
+    if (/\b(?:async\s+function\b|async\s*\(|await\b)/.test(params.code)) {
+      return {
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              code: 'validation_error',
+              message:
+                'async/await is not supported in the QuickJS sandbox. Call moodle.call(functionName, params) synchronously (for example: const res = moodle.call("core_course_get_courses", {});).',
+            }),
+          },
+        ],
+        isError: true,
+      };
+    }
+
     const stagedMutations: StagedMutation[] = [];
     const scriptLogs: string[] = [];
     let callCount = 0;
@@ -470,7 +505,19 @@ export const executeScriptTool: McpToolDefinition = {
                 );
               }
 
-              if (typeof functionName !== 'string' || !catalog.isAllowed(functionName)) {
+              if (typeof functionName !== 'string') {
+                throw new Error(
+                  `Execution of '${functionName}' is forbidden by Moodle MCP security policy.`
+                );
+              }
+
+              if (catalog.isUnknown(functionName) && !catalog.isAllowed(functionName)) {
+                const suggestions = catalog.search(functionName, 3).map((s) => s.name);
+                const hint = suggestions.length > 0 ? ` Did you mean: ${suggestions.join(', ')}?` : '';
+                throw new Error(`Unknown Moodle function '${functionName}'.${hint}`);
+              }
+
+              if (!catalog.isAllowed(functionName)) {
                 throw new Error(
                   `Execution of '${functionName}' is forbidden by Moodle MCP security policy.`
                 );
@@ -545,7 +592,8 @@ export const executeScriptTool: McpToolDefinition = {
 
               reply(true, { value: cleaned });
             } catch (readErr: any) {
-              const entry = typeof functionName === 'string' ? catalog.describe(functionName) : undefined;
+              const isAllowedFn = typeof functionName === 'string' && catalog.isAllowed(functionName);
+              const entry = isAllowedFn ? catalog.describe(functionName) : undefined;
               const hint =
                 entry?.parameters && Object.keys(entry.parameters).length > 0
                   ? ` Expected parameters: ${JSON.stringify(entry.parameters)}`
@@ -573,7 +621,14 @@ export const executeScriptTool: McpToolDefinition = {
       });
 
       if (!workerResult.ok) {
-        const errorDetails = workerResult.errorDetails ?? 'Execution error';
+        const rawErr = workerResult.errorDetails ?? 'Execution error';
+        const errorDetails =
+          rawErr && typeof rawErr === 'object' && !Array.isArray(rawErr)
+            ? {
+                name: (rawErr as any).name,
+                message: (rawErr as any).message ?? String(rawErr),
+              }
+            : rawErr;
 
         await auditLogger.log({
           tool: 'moodle_execute_script',

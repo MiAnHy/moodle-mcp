@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import {
@@ -10,7 +13,23 @@ import {
   GetPromptRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 import { MoodleClient } from './types/moodle.js';
-import { RoleProfile, ToolRegistry, defaultToolRegistry } from './tools/index.js';
+import {
+  RoleProfile,
+  ToolRegistry,
+  codeModeToolRegistry,
+  defaultToolRegistry,
+} from './tools/index.js';
+
+const SERVER_VERSION = (() => {
+  try {
+    const dir = path.dirname(fileURLToPath(import.meta.url));
+    const pkgPath = path.resolve(dir, '../package.json');
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { version?: string };
+    return typeof pkg.version === 'string' ? pkg.version : '1.0.2';
+  } catch {
+    return '1.0.2';
+  }
+})();
 import {
   staticResources,
   resourceTemplates,
@@ -33,6 +52,7 @@ const GetSkillRequestSchema = z.object({
 export interface MoodleServerOptions {
   profile?: RoleProfile;
   registry?: ToolRegistry;
+  enableCodeMode?: boolean;
   client?: MoodleClient;
   token?: string;
   userId?: number;
@@ -45,7 +65,9 @@ export interface MoodleServerOptions {
  */
 export function createMoodleServer(options: MoodleServerOptions = {}): Server {
   const profile = options.profile || 'all';
-  const registry = options.registry || defaultToolRegistry;
+  const enableCodeMode = options.enableCodeMode ?? process.env.MOODLE_ENABLE_CODE_MODE === 'true';
+  const registry =
+    options.registry || (enableCodeMode && profile === 'teacher' ? codeModeToolRegistry : defaultToolRegistry);
 
   const clientResolver = (): MoodleClient => {
     if (options.getClient) return options.getClient();
@@ -76,7 +98,7 @@ export function createMoodleServer(options: MoodleServerOptions = {}): Server {
   const server = new Server(
     {
       name: 'moodle-mcp',
-      version: '1.0.0',
+      version: SERVER_VERSION,
     },
     {
       capabilities: {

@@ -163,6 +163,15 @@ export class FunctionCatalogService {
     return this.functions.get(norm);
   }
 
+  public isUnknown(functionName: string): boolean {
+    const norm = this.normalizeName(functionName);
+    if (!norm) return false;
+    if (this.blockedFunctions.has(norm)) return false;
+    if (norm.startsWith('core_webservice_') && norm !== 'core_webservice_get_site_info') return false;
+    if (this.destructiveFunctions.has(norm) || this.destructivePattern.test(norm)) return false;
+    return !this.functions.has(norm);
+  }
+
   public isAllowed(functionName: string): boolean {
     const norm = this.normalizeName(functionName);
     if (!norm) {
@@ -171,6 +180,23 @@ export class FunctionCatalogService {
 
     if (this.blockedFunctions.has(norm)) {
       return false;
+    }
+
+    if (norm.startsWith('core_webservice_') && norm !== 'core_webservice_get_site_info') {
+      return false;
+    }
+
+    // Catalog-presence allowlist: block unknown/non-catalog functions unless explicitly opted in
+    if (!this.functions.has(norm)) {
+      const extraAllowed = new Set(
+        (process.env.MOODLE_EXTRA_ALLOWED_FUNCTIONS || '')
+          .split(',')
+          .map((s) => this.normalizeName(s))
+          .filter(Boolean)
+      );
+      if (!extraAllowed.has(norm)) {
+        return false;
+      }
     }
 
     if (process.env.MOODLE_ALLOW_DESTRUCTIVE === 'true') {
@@ -182,10 +208,6 @@ export class FunctionCatalogService {
     }
 
     if (this.destructivePattern.test(norm)) {
-      return false;
-    }
-
-    if (norm.startsWith('core_webservice_') && norm !== 'core_webservice_get_site_info') {
       return false;
     }
 

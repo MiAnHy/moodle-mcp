@@ -22,6 +22,20 @@ export const allTools: McpToolDefinition[] = [
 
 export const defaultToolRegistry = new ToolRegistry(allTools);
 
+const CODE_MODE_TOOLS = new Set(['moodle_execute_function', 'moodle_execute_script']);
+
+/**
+ * ToolRegistry enabling discovery execution & QuickJS Code Mode on the teacher profile
+ * when explicitly opted in via --enable-code-mode / MOODLE_ENABLE_CODE_MODE=true.
+ */
+export const codeModeToolRegistry = new ToolRegistry(
+  allTools.map((tool) =>
+    CODE_MODE_TOOLS.has(tool.name) && !tool.profiles.includes('teacher')
+      ? { ...tool, profiles: [...tool.profiles, 'teacher'] }
+      : tool
+  )
+);
+
 /**
  * Filter tools by active RoleProfile.
  */

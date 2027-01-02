@@ -161,10 +161,24 @@ export function getEffectiveAuthConfig(overrides?: { url?: string; token?: strin
 
   const saved = loadAuthConfig();
   if (saved) {
+    const overrideUrl = (overrides?.url || process.env.MOODLE_URL)?.replace(/\/+$/, '');
+    const overrideToken = overrides?.token || process.env.MOODLE_TOKEN;
+    const savedUrl = saved.url.replace(/\/+$/, '');
+    // Never pair a saved production token with a different overridden URL
+    if (overrideUrl && overrideUrl !== savedUrl) {
+      if (!overrideToken) {
+        return null;
+      }
+      return {
+        url: overrideUrl,
+        token: overrideToken,
+        username: process.env.MOODLE_USERNAME,
+      };
+    }
     return {
       ...saved,
-      url: overrides?.url || process.env.MOODLE_URL || saved.url,
-      token: overrides?.token || process.env.MOODLE_TOKEN || saved.token,
+      url: overrideUrl || saved.url,
+      token: overrideToken || saved.token,
     };
   }
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -20,6 +21,9 @@ interface CliArgs {
   token?: string;
   service?: string;
   stateless?: boolean;
+  enableCodeMode?: boolean;
+  allowDefaultToken?: boolean;
+  trustProxy?: boolean;
   help?: boolean;
 }
 
@@ -36,6 +40,9 @@ export function parseCliArgs(args: string[]): CliArgs {
     host: process.env.HOST || '127.0.0.1',
     profile: (process.env.MOODLE_PROFILE as RoleProfile) || 'all',
     stateless: process.env.MOODLE_STATELESS === 'true',
+    enableCodeMode: process.env.MOODLE_ENABLE_CODE_MODE === 'true',
+    allowDefaultToken: process.env.MOODLE_ALLOW_DEFAULT_TOKEN === 'true',
+    trustProxy: process.env.MOODLE_TRUST_PROXY === 'true',
   };
 
   for (let i = 2; i < args.length; i++) {
@@ -53,6 +60,21 @@ export function parseCliArgs(args: string[]): CliArgs {
 
     if (rawArg === '--stateless') {
       result.stateless = true;
+      continue;
+    }
+
+    if (rawArg === '--enable-code-mode') {
+      result.enableCodeMode = true;
+      continue;
+    }
+
+    if (rawArg === '--allow-default-token') {
+      result.allowDefaultToken = true;
+      continue;
+    }
+
+    if (rawArg === '--trust-proxy') {
+      result.trustProxy = true;
       continue;
     }
 
@@ -131,6 +153,9 @@ Options:
   --port, -p <number>               HTTP port for HTTP/SSE transport (default: 3000)
   --host <address>                  Bind host for HTTP/SSE transport (default: 127.0.0.1)
   --stateless                       Serve stateless POST /mcp without Mcp-Session-Id
+  --enable-code-mode                Opt in to dynamic execution & QuickJS Code Mode on teacher profile
+  --allow-default-token             Allow unauthenticated fallback to defaultToken on loopback HTTP/SSE binds only
+  --trust-proxy                     Trust X-Forwarded-For (req.ip) for rate limiting behind a reverse proxy
   --url <url>                       Moodle base URL override
   --service <shortname>             Moodle web service shortname for login (default: moodle_mobile_app)
   --token <token>                   Moodle web service token override
@@ -143,6 +168,11 @@ Environment Variables:
   MOODLE_PROFILE               Active tool profile (student, teacher, admin, all)
   MOODLE_TRANSPORT             Transport protocol (stdio, http, or sse)
   MOODLE_ALLOWED_HOSTS         Comma-separated hosts permitted via x-moodle-url in HTTP/SSE mode
+  MOODLE_ENABLE_CODE_MODE      Set to 'true' to opt in to Code Mode tools on teacher profile
+  MOODLE_ALLOW_DEFAULT_TOKEN   Set to 'true' to allow defaultToken fallback on loopback HTTP/SSE binds
+  MOODLE_TRUST_PROXY           Set to 'true' when running behind a trusted reverse proxy
+  MOODLE_READ_ONLY             Set to 'true' to hard-block all mutating tool commits
+  MOODLE_EXTRA_ALLOWED_FUNCTIONS Comma-separated non-catalog Moodle functions explicitly allowed
   AUDIT_FAIL_CLOSED            Set to 'true' to fail closed on all audit write errors (always on for writes)
   PORT                         HTTP port for HTTP/SSE (default 3000)
 `);
@@ -165,6 +195,7 @@ async function startStdioServer(cliArgs: CliArgs): Promise<void> {
 
   const server = createMoodleServer({
     profile: cliArgs.profile,
+    enableCodeMode: cliArgs.enableCodeMode,
     client,
     token: authConfig?.token,
     userId: authConfig?.userId,
@@ -186,6 +217,9 @@ async function startSseServer(cliArgs: CliArgs): Promise<void> {
     host: cliArgs.host,
     defaultUrl: defaultAuthConfig?.url,
     defaultToken: defaultAuthConfig?.token,
+    allowDefaultToken: cliArgs.allowDefaultToken,
+    trustProxy: cliArgs.trustProxy,
+    enableCodeMode: cliArgs.enableCodeMode,
     stateless: cliArgs.stateless,
   });
 
@@ -226,11 +260,17 @@ export async function main(): Promise<void> {
   }
 }
 
-// Execute main only when invoked directly as CLI entrypoint
-if (
-  process.argv[1] &&
-  path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))
-) {
+// Execute main only when invoked directly as CLI entrypoint (resolve symlinks for npx/global bin)
+const isMainModule = (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+  }
+})();
+
+if (isMainModule) {
   main().catch((err) => {
     console.error('[moodle-mcp] Fatal error:', err);
     process.exit(1);

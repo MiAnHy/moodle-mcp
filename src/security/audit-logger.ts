@@ -15,7 +15,7 @@ export interface AuditEvent {
     id?: number;
     username?: string;
   };
-  phase: 'DRY_RUN_PREVIEW' | 'WRITE_COMMIT' | 'READ_EXECUTE' | 'TRANSACTION_COMMIT';
+  phase: 'DRY_RUN_PREVIEW' | 'WRITE_INTENT' | 'WRITE_COMMIT' | 'READ_EXECUTE' | 'TRANSACTION_COMMIT';
   status: 'SUCCESS' | 'ERROR' | 'PENDING_HUMAN_CONFIRMATION';
   durationMs?: number;
   sanitizedParams?: Record<string, any>;
@@ -193,6 +193,7 @@ export class AuditLogger {
     const line = scrubSecretStrings(JSON.stringify(enrichedEvent)) + '\n';
     const isFailClosed =
       process.env.AUDIT_FAIL_CLOSED === 'true' ||
+      event.phase === 'WRITE_INTENT' ||
       event.phase === 'WRITE_COMMIT' ||
       event.phase === 'TRANSACTION_COMMIT';
 

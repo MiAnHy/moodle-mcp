@@ -40,6 +40,9 @@ export interface SseEngineOptions {
   host?: string;
   defaultUrl?: string;
   defaultToken?: string;
+  allowDefaultToken?: boolean; // Explicit opt-in for unauthenticated defaultToken fallback on loopback binds only
+  trustProxy?: boolean; // Explicit opt-in to trust X-Forwarded-For (req.ip) behind a trusted reverse proxy
+  enableCodeMode?: boolean; // Explicit opt-in to enable Code Mode tools on teacher profile
   idleTimeoutMs?: number; // 0 to disable periodic sweep, default 30 min
   maxSessions?: number; // Maximum concurrent sessions, default 100
   rateLimitMax?: number; // Requests per window on /messages & /mcp (0 to disable, default 60)
@@ -94,6 +97,16 @@ export function createSseEngine(options: SseEngineOptions = {}): SseEngine {
   const isLoopbackBind =
     bindHost === '127.0.0.1' || bindHost === 'localhost' || bindHost === '::1';
 
+  const allowDefaultToken = options.allowDefaultToken ?? false;
+  const trustProxy = options.trustProxy ?? false;
+  const enableCodeMode = options.enableCodeMode ?? process.env.MOODLE_ENABLE_CODE_MODE === 'true';
+
+  if (defaultToken && !isLoopbackBind) {
+    throw new Error(
+      'Refusing to configure defaultToken on a non-loopback HTTP/SSE bind. Require per-request Authorization: Bearer <token> headers.'
+    );
+  }
+
   const permittedHttpHosts = new Set(
     (options.allowedHosts || ['127.0.0.1', 'localhost', '::1']).map((h) => h.toLowerCase())
   );
@@ -129,6 +142,10 @@ export function createSseEngine(options: SseEngineOptions = {}): SseEngine {
     : [defaultMoodleParsed.host.toLowerCase()];
 
   const app = express();
+  app.disable('x-powered-by');
+  if (trustProxy) {
+    app.set('trust proxy', 1);
+  }
   app.use(express.json({ limit: '64kb' }));
 
   // Host header validation (defends against DNS rebinding on localhost)
@@ -213,17 +230,28 @@ export function createSseEngine(options: SseEngineOptions = {}): SseEngine {
   const MAX_USER_ID_CACHE_ENTRIES = 500;
   const activeStreamableSessions = new Map<string, StreamableSession>();
   const rateLimitBuckets = new Map<string, number[]>();
+  const MAX_RATE_LIMIT_BUCKETS = 2000;
+
+  const getClientIp = (req: express.Request): string => {
+    if (trustProxy && req.ip) return req.ip;
+    return req.socket?.remoteAddress || req.ip || 'local';
+  };
 
   const enforceRateLimit = (bucketKey: string, res: express.Response): boolean => {
     if (rateLimitMax <= 0 || rateLimitWindowMs <= 0) return true;
     const now = Date.now();
     const cutoff = now - rateLimitWindowMs;
 
-    if (rateLimitBuckets.size > 1000) {
+    if (rateLimitBuckets.size >= MAX_RATE_LIMIT_BUCKETS) {
       for (const [k, stamps] of rateLimitBuckets.entries()) {
         if (stamps.length === 0 || stamps[stamps.length - 1] <= cutoff) {
           rateLimitBuckets.delete(k);
         }
+      }
+      while (rateLimitBuckets.size >= MAX_RATE_LIMIT_BUCKETS) {
+        const oldestKey = rateLimitBuckets.keys().next().value;
+        if (!oldestKey) break;
+        rateLimitBuckets.delete(oldestKey);
       }
     }
 
@@ -289,8 +317,10 @@ export function createSseEngine(options: SseEngineOptions = {}): SseEngine {
       isCustomMoodleUrl = candidateHost !== defaultMoodleParsed.host.toLowerCase();
     }
 
-    // Prevent defaultToken exfiltration: NEVER forward operator's defaultToken to a custom x-moodle-url host
-    const effectiveToken = callerToken || (!isCustomMoodleUrl ? defaultToken : undefined);
+    // Fail closed by default: only allow defaultToken fallback on loopback binds when explicitly opted in,
+    // and NEVER forward operator's defaultToken to a custom x-moodle-url host.
+    const canUseDefaultToken = Boolean(defaultToken && isLoopbackBind && allowDefaultToken && !isCustomMoodleUrl);
+    const effectiveToken = callerToken || (canUseDefaultToken ? defaultToken : undefined);
 
     if (!effectiveToken) {
       res.status(401).json({
@@ -371,6 +401,8 @@ export function createSseEngine(options: SseEngineOptions = {}): SseEngine {
       return;
     }
 
+    if (!enforceRateLimit(`ip:${getClientIp(req)}`, res)) return;
+
     const resolved = resolveSessionMoodleConfig(req, res);
     if (!resolved) return;
 
@@ -382,8 +414,8 @@ export function createSseEngine(options: SseEngineOptions = {}): SseEngine {
 
     const transport = new SSEServerTransport('/messages', res);
     const server = options.createServer
-      ? options.createServer({ profile, client: sessionClient, token: effectiveToken })
-      : createMoodleServer({ profile, client: sessionClient, token: effectiveToken });
+      ? options.createServer({ profile, client: sessionClient, token: effectiveToken, enableCodeMode })
+      : createMoodleServer({ profile, client: sessionClient, token: effectiveToken, enableCodeMode });
 
     const sessionId = transport.sessionId;
     const session: SseSession = {
@@ -453,11 +485,13 @@ export function createSseEngine(options: SseEngineOptions = {}): SseEngine {
         return;
       }
 
+      if (!enforceRateLimit(`ip:${getClientIp(req)}`, res)) return;
+
       const resolved = resolveSessionMoodleConfig(req, res);
       if (!resolved) return;
 
       const { moodleUrl, callerToken, effectiveToken } = resolved;
-      const rateKey = callerToken ? `stateless:${sha256Hex(callerToken)}` : `stateless:${req.ip || 'local'}`;
+      const rateKey = callerToken ? `stateless:${sha256Hex(callerToken)}` : `stateless:${getClientIp(req)}`;
       if (!enforceRateLimit(rateKey, res)) return;
 
       const sessionClient = options.createClient
@@ -492,8 +526,8 @@ export function createSseEngine(options: SseEngineOptions = {}): SseEngine {
       }
 
       const server = options.createServer
-        ? options.createServer({ profile, client: sessionClient, token: effectiveToken, userId: cachedUserId })
-        : createMoodleServer({ profile, client: sessionClient, token: effectiveToken, userId: cachedUserId });
+        ? options.createServer({ profile, client: sessionClient, token: effectiveToken, userId: cachedUserId, enableCodeMode })
+        : createMoodleServer({ profile, client: sessionClient, token: effectiveToken, userId: cachedUserId, enableCodeMode });
 
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
@@ -525,7 +559,8 @@ export function createSseEngine(options: SseEngineOptions = {}): SseEngine {
     if (sessionId) {
       const existing = activeStreamableSessions.get(sessionId);
       if (!existing) {
-        if (!incomingToken && !defaultToken) {
+        const canUseDefaultToken = Boolean(defaultToken && isLoopbackBind && allowDefaultToken);
+        if (!incomingToken && !canUseDefaultToken) {
           res.status(401).json({ error: 'Unauthorized: invalid or missing session Bearer token' });
           return;
         }
@@ -562,11 +597,13 @@ export function createSseEngine(options: SseEngineOptions = {}): SseEngine {
       return;
     }
 
+    if (!enforceRateLimit(`ip:${getClientIp(req)}`, res)) return;
+
     const resolved = resolveSessionMoodleConfig(req, res);
     if (!resolved) return;
 
     const { moodleUrl, callerToken, effectiveToken } = resolved;
-    const rateKey = callerToken ? `init:${sha256Hex(callerToken)}` : `init:${req.ip || 'local'}`;
+    const rateKey = callerToken ? `init:${sha256Hex(callerToken)}` : `init:${getClientIp(req)}`;
     if (!enforceRateLimit(rateKey, res)) return;
 
     const sessionClient = options.createClient
@@ -574,8 +611,8 @@ export function createSseEngine(options: SseEngineOptions = {}): SseEngine {
       : new MoodleRestClient({ baseUrl: moodleUrl, defaultToken: effectiveToken });
 
     const server = options.createServer
-      ? options.createServer({ profile, client: sessionClient, token: effectiveToken })
-      : createMoodleServer({ profile, client: sessionClient, token: effectiveToken });
+      ? options.createServer({ profile, client: sessionClient, token: effectiveToken, enableCodeMode })
+      : createMoodleServer({ profile, client: sessionClient, token: effectiveToken, enableCodeMode });
 
     const tokenHash = callerToken ? sha256Hex(callerToken) : undefined;
     const transport = new StreamableHTTPServerTransport({

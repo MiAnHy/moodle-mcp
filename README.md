@@ -36,7 +36,11 @@ Generate ready-to-paste configs for Claude Desktop, Cursor, VS Code, Windsurf, o
 ## Security Model
 
 - Keep `MOODLE_TOKEN` out of version control and never commit `.env` or `~/.moodle/auth.json`.
-- Always use least-privilege profiles (`--profile=student` or `--profile=teacher`) for everyday workflows.
+- **Least privilege by default:** `student` and `teacher` profiles expose curated typed tools only. Raw API execution (`moodle_execute_function`) and QuickJS Code Mode (`moodle_execute_script`) are restricted to `admin`/`all` unless explicitly opted in via `--enable-code-mode` (`MOODLE_ENABLE_CODE_MODE=true`).
+- **Two-phase write interlock:** State-changing calls use preview-before-write with single-use HMAC confirmation tokens and fail-closed `WRITE_INTENT` audit logging. Pair with your MCP host's native tool-approval prompt or set `MOODLE_READ_ONLY=true` to hard-block all writes.
+- **Catalog-presence allowlist:** Unknown non-catalog functions and `core_webservice_*` (except `core_webservice_get_site_info`) are blocked by default. Custom plugins can be explicitly opted in via `MOODLE_EXTRA_ALLOWED_FUNCTIONS`.
+- **Hardened HTTP/SSE defaults:** Requires per-request `Authorization: Bearer <token>` on all requests; `defaultToken` fallback is refused on non-loopback binds and requires `--allow-default-token` on loopback. Pre-auth rate limiting runs on client IP (`--trust-proxy` when behind a reverse proxy).
+- **Untrusted content fencing:** Moodle-returned payloads and sandbox `console.log()` outputs remain fenced inside `<user_content untrusted="true">` markers.
 - Report security issues via [https://moodleai.cv/.well-known/security.txt](https://moodleai.cv/.well-known/security.txt) (`hello@moodleai.cv`).
 
 ## License

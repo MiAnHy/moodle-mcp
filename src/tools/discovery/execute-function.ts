@@ -11,7 +11,7 @@ export const executeFunctionTool: McpToolDefinition = {
   name: 'moodle_execute_function',
   description:
     'Dynamically invoke any Moodle Core Web Service function with parameter validation and Two-Phase Mutation safeguards.',
-  profiles: ['all', 'admin', 'teacher'],
+  profiles: ['all', 'admin'],
   annotations: {
     readOnlyHint: false,
     destructiveHint: true,
